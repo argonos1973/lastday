@@ -7832,7 +7832,7 @@ func _refresh_backpack_ui() -> void:
 	if _backpack_action.action_type == "vehicle_trunk" and is_instance_valid(construction) \
 			and is_instance_valid(construction.ui) and construction.fit(player):
 		var cargo := Button.new()
-		cargo.text = GameLang.t("Carga de obra  [F6]", "Building supplies  [F6]")
+		cargo.text = GameLang.t("Carga de obra  [Q]", "Building supplies  [Q]")
 		cargo.pressed.connect(construction.ui.open_cargo)
 		top_bar.add_child(cargo)
 	var close_btn := Button.new()

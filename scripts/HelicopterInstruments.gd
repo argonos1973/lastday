@@ -6,6 +6,7 @@ const ACCENT := Color("#ffd179")
 const INK := Color("#f1f5ef")
 const MUTED := Color("#b8c6c7")
 const MINT := Color("#88f2c5")
+const TOOLS := Color("#92d6ff")
 const ALERT := Color("#ff865e")
 var player: Node
 var inventory_panel: Control
@@ -25,6 +26,11 @@ var _level := 0
 var _service := ""
 var _distance := ""
 var _bearing := Vector2.ZERO
+var _yard := {}
+var _restock := ""
+var _box := ""
+var _box_distance := ""
+var _box_bearing := Vector2.ZERO
 var _vehicle: Node
 var _last_tank := 0.0
 var _last_reserve := 0.0
@@ -79,9 +85,13 @@ func _process(delta: float) -> void:
 	_last_reserve = vehicle.reserve
 	_check_time -= delta
 	var position: Vector3 = vehicle.global_position
+	var site = vehicle.world.get("construction") if vehicle.road_vehicle else null
+	var ready_for_boxes: bool = is_instance_valid(site) and (site.authority or site.synced)
 	if _check_time <= 0.0:
 		_check_time = .2
 		_site = Service.closest(vehicle.world,position,vehicle.road_vehicle)
+		_yard = site.supplies.next_box(position) if ready_for_boxes else {}
+		_restock = site.supplies.box_wait() if ready_for_boxes and _yard.is_empty() else ""
 		_obstacle = pilot and not vehicle.road_vehicle and not vehicle.landed and vehicle.velocity.length() > 7.0 \
 			and not (kind == "cessna" and vehicle.velocity.y < 0 and vehicle.velocity.y > -4.0) \
 			and not vehicle._clear_flight(vehicle.global_transform,vehicle.velocity*1.8) \
@@ -110,6 +120,9 @@ func _process(delta: float) -> void:
 	var service := ""
 	var distance := ""
 	var bearing := Vector2.ZERO
+	var box := ""
+	var box_distance := ""
+	var box_bearing := Vector2.ZERO
 	if pilot:
 		if vehicle.landed and _confirmed > 0.0:
 			service = Lang.t("Repostado","Refuelled") if vehicle.at_depot() else Lang.t("Reserva transferida","Reserve transferred")
@@ -123,12 +136,21 @@ func _process(delta: float) -> void:
 			if vehicle.landed:
 				service = Lang.t("[R] Usar reserva","[R] Use reserve") if vehicle.reserve>0 else Lang.t("Sin reserva","No reserve")
 			if _site.is_finite():
-				var offset: Vector3 = vehicle.to_local(_site)
-				var flat := Vector2(offset.x,offset.z)
-				bearing = flat.normalized().snapped(Vector2(.04,.04))
-				distance = "%d m" % roundi(flat.length()) if flat.length()<1000 else "%.1f km" % (flat.length()*.001)
+				var flat := _offset(_site)
+				bearing = _direction(flat)
+				distance = _metres(flat.length())
 				if vehicle.landed:
 					distance = "FUEL  "+distance
+		if ready_for_boxes:
+			if _yard.is_empty():
+				box = _restock
+			elif position.distance_to(_yard.pos) <= site.supplies.YARD_REACH:
+				box = Lang.t("Caja de obra  ·  Q al bajar","Building supplies  ·  Q on foot") if vehicle.landed \
+					else Lang.t("Frena para recoger la caja","Stop for building supplies")
+			else:
+				box = Lang.t("CAJA · %s","TOOLS · %s") % _yard.id
+				box_distance = _metres(position.distance_to(_yard.pos))
+				box_bearing = _direction(_offset(_yard.pos))
 	var aim := Vector2.INF
 	if pilot and vehicle.beam_sight:
 		aim = player.camera.get_viewport().get_visible_rect().size*.5
@@ -150,6 +172,7 @@ func _process(delta: float) -> void:
 	if visible and status == _status and gear == _gear and rev == _rev and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
 			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
+			and box == _box and box_distance == _box_distance and box_bearing == _box_bearing \
 			and vehicle.camper == _camper and rear == _rear and lights == _headlights and vehicle.searchlight == _searchlight:
 		return
 	_fuel = label
@@ -158,6 +181,9 @@ func _process(delta: float) -> void:
 	_service = service
 	_distance = distance
 	_bearing = bearing
+	_box = box
+	_box_distance = box_distance
+	_box_bearing = box_bearing
 	_low = low
 	_camper = vehicle.camper
 	_rear = rear
@@ -175,6 +201,16 @@ func _process(delta: float) -> void:
 	_mode = mode
 	show()
 	queue_redraw()
+
+func _offset(target: Vector3) -> Vector2:
+	var offset: Vector3 = _vehicle.to_local(target)
+	return Vector2(offset.x,offset.z)
+
+static func _direction(offset: Vector2) -> Vector2:
+	return offset.normalized().snapped(Vector2(.04,.04))
+
+static func _metres(distance: float) -> String:
+	return "%d m" % roundi(distance) if distance<1000 else "%.1f km" % (distance*.001)
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
@@ -328,6 +364,8 @@ func _draw() -> void:
 
 func _draw_fuel(font: Font, bottom: float) -> void:
 	var height := 48 if _service.is_empty() else 81
+	if not _box.is_empty():
+		height += 32
 	var p := Vector2(size.x-266,bottom-height-4)
 	draw_style_box(_panel,Rect2(p,Vector2(266,height)))
 	if not _gear.is_empty():
@@ -352,11 +390,23 @@ func _draw_fuel(font: Font, bottom: float) -> void:
 		draw_rect(Rect2(p+Vector2(13,48),Vector2(26,24)),ACCENT)
 		draw_string(font,p+Vector2(13,66),"R",HORIZONTAL_ALIGNMENT_CENTER,26,16,_panel.bg_color)
 	draw_string(font,p+Vector2(x,65),_service.trim_prefix("[R] "),HORIZONTAL_ALIGNMENT_LEFT,-1,15,ACCENT if key else MINT)
-	if not _distance.is_empty():
-		var point := p+Vector2(245,59)
-		draw_string(font,p+Vector2(133,65),_distance,HORIZONTAL_ALIGNMENT_RIGHT,95,13,INK)
-		draw_colored_polygon(PackedVector2Array([point+_bearing*11,point+_bearing.rotated(2.45)*10,
-			point-_bearing*4,point+_bearing.rotated(-2.45)*10]),ACCENT)
+	_draw_guide(font,p+Vector2(245,59),_distance,_bearing,ACCENT)
+	if not _box.is_empty():
+		draw_line(p+Vector2(13,77),p+Vector2(253,77),Color("#405157"))
+		draw_rect(Rect2(p+Vector2(19,84),Vector2(8,5)),TOOLS,false,2)
+		draw_rect(Rect2(p+Vector2(13,87),Vector2(20,14)),TOOLS)
+		draw_line(p+Vector2(13,93),p+Vector2(33,93),_panel.bg_color,2)
+		draw_rect(Rect2(p+Vector2(21,92),Vector2(4,4)),TOOLS)
+		draw_string(font,p+Vector2(42,99),_box,HORIZONTAL_ALIGNMENT_LEFT,-1,14,TOOLS)
+		_draw_guide(font,p+Vector2(245,93),_box_distance,_box_bearing,TOOLS)
+
+func _draw_guide(font: Font, point: Vector2, distance: String, bearing: Vector2, color: Color) -> void:
+	if distance.is_empty():
+		return
+	draw_string(font,point+Vector2(-112,6),distance,HORIZONTAL_ALIGNMENT_RIGHT,95,13,INK)
+	if not bearing.is_zero_approx():
+		draw_colored_polygon(PackedVector2Array([point+bearing*11,point+bearing.rotated(2.45)*10,
+			point-bearing*4,point+bearing.rotated(-2.45)*10]),color)
 
 func _row(x: int, y: int, w: int, label: String, description: String, active: bool, fade: Color) -> void:
 	var font := ThemeDB.fallback_font

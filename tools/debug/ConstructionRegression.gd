@@ -7,6 +7,7 @@ const Civil = preload("res://scripts/CivilVehicle.gd")
 const Truck = preload("res://scripts/Humvee.gd")
 const Shots = preload("res://scripts/VehicleShots.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
+const Damage = preload("res://scripts/WarDamage.gd")
 const BASE := Vector3(180,0,154)
 const YARD := BASE+Vector3.RIGHT*12
 const TOWER := BASE+Vector3.LEFT*12
@@ -130,7 +131,30 @@ static func furnished_cabin(ledger: Site, center: Vector3) -> Dictionary:
 
 func _harvest() -> void:
 	actor.position = Site.Supplies.YARDS["Ciudad"]
+	var supplies := site.supplies
+	check(supplies.next_box(actor.position).id=="Ciudad","Nearest available toolbox at the workshop")
 	check(order({"op":"Tools"}) and not order({"op":"Tools"}),"Toolbox depot is finite")
+	check(supplies.next_box(actor.position).id=="Aserradero","The guide skips the empty workshop")
+	world.war_damage = Damage.new()
+	world.war_damage.ruined.west_Mill = true
+	check(supplies.next_box(actor.position).id=="La Veta","No directions to a ruined sawmill")
+	var deadlines := supplies.banks.duplicate()
+	for id in Site.Supplies.YARDS:
+		supplies.banks[id] = deadlines.Ciudad
+	check(supplies.next_box(BASE).is_empty() and not order({"op":"Tools"}),"All four depots empty, no duplicate box")
+	supplies.banks.Aserradero = world._regrowth_now()+90
+	check("30 min" in supplies.box_wait(),"No restock promise for a ruined sawmill")
+	world.war_damage.free()
+	world.war_damage = null
+	actor.position = BASE
+	check("2 min" in site.work.preview(actor,{"op":"Tools"}).error,
+		"Show the first usable restock rather than the nearest empty depot")
+	actor.position = Site.Supplies.YARDS.Ciudad
+	world._regrowth_clock_offset = Site.Supplies.PERIOD+1
+	check(supplies.next_box(actor.position).id=="Ciudad" and supplies.banks.Ciudad==deadlines.Ciudad,
+		"Restock on the world clock without rewriting the deadline")
+	world._regrowth_clock_offset = 0
+	supplies.banks = deadlines
 	var log_pos := actor.position + Vector3.FORWARD*1.75
 	world._register_batched_tree(0,Transform3D(Basis.IDENTITY,log_pos),true)
 	var tree := site.supplies.tree_near(actor)

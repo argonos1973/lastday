@@ -255,13 +255,14 @@ func _disc(center: Vector3, radius: float, thickness: float) -> CollisionShape3D
 	add_child(col)
 	return col
 
-func _box(center: Vector3, size: Vector3) -> void:
+func _box(center: Vector3, size: Vector3) -> CollisionShape3D:
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size*_model_unit
 	col.shape = shape
 	col.position = center*_model_unit
 	add_child(col)
+	return col
 
 # A single rotated broad-phase box for the Apache extends far past both
 # rotors. Keep the thin disc separate from the fuselage and tail.

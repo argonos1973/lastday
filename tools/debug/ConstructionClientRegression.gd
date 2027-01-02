@@ -187,6 +187,22 @@ func _skid() -> void:
 	await physics_frame
 	await physics_frame
 	_aim(lot.pos+Vector3.UP*.22)
+	await _key(KEY_Q,113)
+	check(is_instance_valid(ui.panel) and ui.selected=="Tools" and not world.hud.craft_panel_visible
+		and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"Q goes straight to building supplies")
+	if failures: return
+	check("Ciudad" in ui._box_route.text,"The open manual points to the workshop")
+	site.supplies.banks.Ciudad = world._regrowth_now()+90
+	await create_timer(.6).timeout
+	check("Aserradero" in ui._box_route.text,"A shared pickup redirects the open manual")
+	site.supplies.banks.erase("Ciudad")
+	await _key(KEY_Q,113)
+	check(ui.panel==null and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"Q closes the manual and recaptures the camera")
+	await _key(KEY_TAB)
+	await _key(KEY_Q,113)
+	check(world.hud.inventory_visible and ui.panel==null,"Inventory keeps keyboard focus")
+	await _key(KEY_TAB)
+	await create_timer(.25).timeout
 	await _key(KEY_F,102)
 	check(lot.carrier==1 and actor._building_busy(),"One F takes the skid without releasing it on the same input")
 	_aim(FRONT+Vector3.UP*8)
@@ -216,7 +232,7 @@ func _cancel_saw(lot: Dictionary) -> void:
 	await _key(KEY_K)
 	check(not world.hud.craft_panel_visible and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"K closes the crafting page")
 	await _key(KEY_K)
-	await _click("[F6]",world.hud.craft_panel)
+	await _click("[Q]",world.hud.craft_panel)
 	await _click(Lang.t("Materiales","Materials"))
 	await _click(Book.title("SawBoards"))
 	await _frame("aserrar")
@@ -251,7 +267,10 @@ func _tailgate(lot: Dictionary) -> void:
 	vega.set_physics_process(false)
 	vega.global_transform = Transform3D(Basis(Vector3.UP,PI),FRONT+Vector3.BACK*4.8)
 	await physics_frame
-	# Browsers can reserve F6. Reach the long cargo from the normal trunk too.
+	await _key(KEY_Q,113)
+	check(is_instance_valid(ui.payload) and world._backpack_panel==null,"One Q reaches building cargo directly")
+	await _key(KEY_Q,113)
+	# The ordinary K trunk still has its own route to the same cargo.
 	await _key(KEY_K)
 	await _frame("maletero")
 	await _click(Lang.t("Carga de obra","Building supplies"),world._backpack_panel)
@@ -341,9 +360,8 @@ func _build_house() -> void:
 	actor.rotation = Vector3.ZERO
 	_aim(MEADOW+Vector3.UP*.5)
 	_supplies(FRONT+Vector3.RIGHT*2.45)
-	await _key(KEY_K)
-	await _click("[F6]",world.hud.craft_panel)
-	check(is_instance_valid(ui.panel) and not world.hud.craft_panel_visible,"K to the construction manual")
+	await _key(KEY_Q,113)
+	check(is_instance_valid(ui.panel) and not world.hud.craft_panel_visible,"Open the manual without crafting")
 	if failures: return
 	await _click(Lang.t("Materiales","Materials"))
 	await _frame("materiales")
@@ -356,6 +374,8 @@ func _build_house() -> void:
 	if failures: return
 	await _key(KEY_R)
 	check(ui.turn==1,"R rotates by one increment")
+	await _key(KEY_Q,113)
+	check(is_instance_valid(ui.ghost) and ui.turn==1,"Q stays a bay control in the preview")
 	await _key(KEY_ESCAPE)
 	check(is_instance_valid(ui.ghost),"Browser pointer release does not discard a preview")
 	await _key(KEY_K)
@@ -420,6 +440,9 @@ func _build_house() -> void:
 	if failures: return
 	await _key(KEY_K)
 	check(world._backpack_panel==null,"K closes the chest")
+	await _key(KEY_Q,113)
+	check(is_instance_valid(ui.panel) and world._backpack_panel==null,"Q bypasses the chest in reach")
+	await _key(KEY_Q,113)
 	actor.position = FRONT
 	_aim(Book.anchor(door))
 	check(actor._get_aimed_interaction_target()==site.bodies[door.id].get_child(0),"The reticle hits the oak door")
@@ -542,8 +565,7 @@ func _interior(base: Dictionary) -> void:
 	check(actor.camera.position.z==0. and site.rules.under_house_roof(actor.camera.global_position),
 		"The camera stays inside when fitting the first item in an empty cabin")
 	for fixture in [bed,stove]:
-		await _key(KEY_K)
-		await _click("[F6]",world.hud.craft_panel)
+		await _key(KEY_Q,113)
 		await _click(Lang.t("Casa","House"))
 		await _click(Book.title(fixture.kind))
 		await _frame("montar-"+fixture.kind)

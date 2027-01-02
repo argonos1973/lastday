@@ -22,6 +22,8 @@ var pin: LineEdit
 var ghost: Node3D
 var guide: Label
 var payload: Label
+var _box_route: Label
+var _box_warning: Label
 var tint := StandardMaterial3D.new()
 var order := {}
 var turn := 0
@@ -97,6 +99,8 @@ func close(recapture := true) -> void:
 		pin.release_focus()
 	pin = null
 	payload = null
+	_box_route = null
+	_box_warning = null
 	if is_instance_valid(panel):
 		panel.hide()
 		panel.queue_free()
@@ -128,8 +132,11 @@ func handle(event: InputEvent) -> bool:
 		if pressed and event.keycode == KEY_F and site.rows.has(rope):
 			site.interact(site.rows[rope])
 		return not event is InputEventMouseMotion
+	# Exact match leaves Shift+Q to the logout countdown. In a preview
+	# Q/E still change bays, even when the manual was opened with Q.
+	var shortcut := pressed and event.is_action_pressed("toggle_construction",false,true)
 	if is_instance_valid(panel):
-		if pressed and event.keycode in [KEY_F6,KEY_K]:
+		if pressed and (event.keycode in [KEY_F6,KEY_K] or (shortcut and not is_instance_valid(ghost))):
 			close()
 			return true
 		if is_instance_valid(ghost):
@@ -165,16 +172,23 @@ func handle(event: InputEvent) -> bool:
 			return not ((event.unicode>=48 and event.unicode<=57) or event.keycode in
 				[KEY_BACKSPACE,KEY_DELETE,KEY_LEFT,KEY_RIGHT,KEY_HOME,KEY_END])
 		return false
-	if pressed and event.keycode==KEY_F6 and is_instance_valid(world._backpack_action) \
-			and world._backpack_action.action_type=="vehicle_trunk" and site.fit(actor):
+	if not shortcut or is_instance_valid(actor.rowing_boat) or actor.is_sleeping or hud.chat_open \
+			or hud.inventory_visible or hud.players_list_visible or world._loot_panel!=null \
+			or world._wolf_menu!=null or world.has_node("ShelterPlacement"):
+		return false
+	if world._backpack_panel!=null:
+		if not is_instance_valid(world._backpack_action) or world._backpack_action.action_type!="vehicle_trunk" or not site.fit(actor):
+			return false
 		open_cargo()
-		return true
-	if pressed and event.keycode==KEY_F6 and not hud.chat_open and not hud.inventory_visible \
-			and not hud.players_list_visible and world._backpack_panel==null and world._loot_panel==null \
-			and world._wolf_menu==null and not world.has_node("ShelterPlacement"):
+	elif site.supplies.trunk(actor)!=null:
+		_page(Book.SECTIONS.size())
+	else:
+		var yard: Dictionary = site.supplies.next_box(actor.global_position)
+		if not yard.is_empty() and yard.distance<=site.supplies.YARD_REACH:
+			tab = 0
+			selected = "Tools"
 		open()
-		return true
-	return false
+	return true
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(actor) or actor.is_dead or not is_instance_valid(hud):
@@ -193,6 +207,11 @@ func _process(delta: float) -> void:
 				close()
 				return
 			_show_payload(vehicle)
+	elif is_instance_valid(_box_route):
+		_refresh_in -= delta
+		if _refresh_in <= 0.:
+			_refresh_in = .5
+			_show_boxes()
 
 func open_cargo() -> void:
 	world._close_backpack_ui()
@@ -211,7 +230,7 @@ func open() -> void:
 	title.size_flags_stretch_ratio = 4.
 	_label(title,Lang.t("VALDEBRUMA   /   CUADERNO DE OBRA","VALDEBRUMA   /   FIELD MANUAL"),12,LIME)
 	_label(title,Lang.t("Construcción", "Construction"),26)
-	_button(heading,Lang.t("Cerrar  [K]","Close  [K]"),close)
+	_button(heading,Lang.t("Cerrar  [Q]","Close  [Q]"),close)
 	var nav := HBoxContainer.new()
 	col.add_child(nav)
 	var names := [Lang.t("Materiales","Materials"),Lang.t("Casa","House"),Lang.t("Atalaya","Watchtower"),
@@ -254,6 +273,8 @@ func _near() -> Array:
 
 func _select(op: String) -> void:
 	selected = op
+	_box_route = null
+	_box_warning = null
 	for btn in list.get_children():
 		btn.modulate = Color.WHITE if btn.name==op else Color(.83,.86,.79)
 		btn.text = ("   >    " if btn.name==op else "         ")+Book.title(str(btn.name))
@@ -321,26 +342,43 @@ func _select(op: String) -> void:
 		if op == "Fell":
 			req.target = site.supplies.tree_near(actor)
 			_label(detail,Lang.t("Hacha de acero · árbol adulto · 2 trozas de 120 kg.", "Steel axe · mature tree · two 120 kg logs."),14)
-		if op in ["Quarry","Tools"]:
-			var nearest: Dictionary = site.supplies.closest(actor.global_position,op=="Quarry")
-			var offset: Vector3 = actor.to_local(nearest.pos)
-			var angle := roundi(rad_to_deg(atan2(offset.x,-offset.z)))
-			var bearing := ""
-			if Vector2(offset.x,offset.z).length()>1.:
-				var turn_to := Lang.t("derecha","right") if angle>0 else Lang.t("izquierda","left")
-				bearing = "   ·   "+(Lang.t("de frente","straight ahead") if absi(angle)<5 else "%d° %s" % [absi(angle),turn_to])
-			_label(detail,"%s   /   %d m%s" % [nearest.id,ceili(nearest.distance),bearing],17)
-			if op=="Tools":
-				_label(detail,Lang.t("A menos de 8 m · Ciudad, La Veta, La Ferrera o Aserradero.","Within 8 m · Ciudad, La Veta, La Ferrera or Aserradero."),13,MUTED)
-				_label(detail,Book.list(Book.STOCK),14)
-			else:
-				_label(detail,Lang.t("Pico · 4 mampuestos y 4 piedras por extracción (61,8 kg).","Pickaxe · 4 blocks and 4 stones per cut (61.8 kg)."),14)
-		var plan: Dictionary = site.work.preview(actor,req)
-		if not plan.error.is_empty():
-			_label(detail,plan.error,15,WARN)
-		_button(detail,Lang.t("Trabajar","Start work")+"   /   %d s"%plan.seconds,_send.bind(req))
+		if op=="Quarry":
+			_label(detail,_directions(site.supplies.closest(actor.global_position,true)),17)
+			_label(detail,Lang.t("Pico · 4 mampuestos y 4 piedras por extracción (61,8 kg).","Pickaxe · 4 blocks and 4 stones per cut (61.8 kg)."),14)
+		var seconds: int = recipe[2]
+		if op=="Tools":
+			_box_route = _label(detail,"",17)
+			_label(detail,Lang.t("A menos de 8 m · Ciudad, La Veta, La Ferrera o Aserradero.","Within 8 m · Ciudad, La Veta, La Ferrera or Aserradero."),13,MUTED)
+			_label(detail,Book.list(Book.STOCK),14)
+			_box_warning = _label(detail,"",15,WARN)
+			_show_boxes()
+		else:
+			var plan: Dictionary = site.work.preview(actor,req)
+			seconds = plan.seconds
+			if not plan.error.is_empty():
+				_label(detail,plan.error,15,WARN)
+		_button(detail,Lang.t("Trabajar","Start work")+"   /   %d s"%seconds,_send.bind(req))
 	else:
 		_button(detail,Lang.t("Presentar pieza","Preview part"),preview.bind(op))
+
+func _show_boxes() -> void:
+	# Another player can take a box while the manual stays open. Update
+	# the labels in place so the button and scroll position stay put.
+	var p: Vector3 = actor.global_position
+	var nearest: Dictionary = site.supplies.next_box(p)
+	_box_route.text = site.supplies.box_wait() if nearest.is_empty() else _directions(nearest)
+	var local: bool = site.supplies.closest(p,false).distance <= site.supplies.YARD_REACH
+	_box_warning.text = site.work.preview(actor,{"op":"Tools"}).error if local else ""
+	_box_warning.visible = not _box_warning.text.is_empty()
+
+func _directions(nearest: Dictionary) -> String:
+	var offset: Vector3 = actor.to_local(nearest.pos)
+	var angle := roundi(rad_to_deg(atan2(offset.x,-offset.z)))
+	var bearing := ""
+	if Vector2(offset.x,offset.z).length()>1.:
+		var turn_to := Lang.t("derecha","right") if angle>0 else Lang.t("izquierda","left")
+		bearing = "   ·   "+(Lang.t("de frente","straight ahead") if absi(angle)<5 else "%d° %s" % [absi(angle),turn_to])
+	return "%s   /   %d m%s" % [nearest.id,ceili(nearest.distance),bearing]
 
 func _targets(op: String) -> void:
 	var found := false

@@ -362,7 +362,9 @@ func _broadcast(peer: int, ids: Array, full: bool) -> void:
 			full = false
 			batch = []
 			removed = []
-	_update.rpc_id(peer,revision,batch,removed,full,true)
+	# The final reliable batch carries the depot and quarry restock times.
+	# A late joiner and the worker see the same stock before the receipt.
+	_update.rpc_id(peer,revision,batch,removed,full,true,supplies.banks)
 
 func _send_full(peer: int) -> void:
 	if world._peer_can_receive(peer):
@@ -390,7 +392,7 @@ func _subscribe() -> void:
 var synced := false
 
 @rpc("authority","reliable")
-func _update(version: int, batch: Array, removed: Array, full: bool, last: bool) -> void:
+func _update(version: int, batch: Array, removed: Array, full: bool, last: bool, banks := {}) -> void:
 	if authority or version < _last_revision:
 		return
 	if full:
@@ -408,6 +410,7 @@ func _update(version: int, batch: Array, removed: Array, full: bool, last: bool)
 		if not row.is_empty():
 			_apply(row,synced)
 	if last:
+		supplies.banks = banks
 		synced = true
 		_refresh_towing()
 
@@ -441,7 +444,8 @@ func prompt(row: Dictionary) -> String:
 			return Lang.t("[C / F] Cocinar carne o pescado · 10 s","[C / F] Cook meat or fish · 10 s")
 		"Load":
 			var label := Lang.t("Arrastrar","Haul") if not row.carrier else Lang.t("Soltar","Release")
-			return "[F] %s · %.1f kg · %s" % [label,Book.weight(row.stock),Book.list(row.stock)]
+			var hint := "" if row.carrier else Lang.t("   [Q] Obra","   [Q] Build")
+			return "[F] %s · %.1f kg · %s" % [label,Book.weight(row.stock),Book.list(row.stock)] + hint
 		"Key":
 			return "[F] %s · %s" % [Lang.t("Recoger llave","Take key"),row.door]
 		"Crate":

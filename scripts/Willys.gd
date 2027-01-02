@@ -30,8 +30,7 @@ func _build_hull() -> void:
 	for side in [-1,1]:
 		_box(Vector3(side*.522,.766,1.035),Vector3(.414,.466,.851))
 		_box(Vector3(side*.58,.749,-.831),Vector3(.31,.263,.99))
-	for p: Vector3 in AXLES:
-		_box(p+Vector3.UP*.41,Vector3(.182,.51,.652))
+	_build_wheels(.41,Vector3(.182,.51,.652))
 
 func _setup_model() -> void:
 	super()

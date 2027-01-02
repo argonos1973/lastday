@@ -47,6 +47,9 @@ var display_name: String:
 			return Lang.t("Maletero de la Vega","Vega trunk")
 		return Lang.t("Maletero del %s","%s trunk") % _model_name
 var _wheels: Array[Node3D] = []
+var _wheel_shapes: Array[CollisionShape3D] = []
+var _wheel_panel := 0
+var _wheel_center_y := 0.0
 var _contacts: Array
 var _wheelbase: float
 var _track: float
@@ -107,9 +110,15 @@ func _init(contacts := WHEELS, limit := TOP_SPEED, acceleration := 2.1) -> void:
 	_road.collision_mask = ROAD_MASK
 	_sweep.margin = .002
 
-func _box(center: Vector3, size: Vector3) -> void:
-	super(center,size)
+func _box(center: Vector3, size: Vector3) -> CollisionShape3D:
 	_pedestrians.panels.append(AABB((center-size*.5)*UNIT,size*UNIT))
+	return super(center,size)
+
+func _build_wheels(center_y: float, size: Vector3) -> void:
+	_wheel_panel = _pedestrians.panels.size()
+	_wheel_center_y = center_y*UNIT
+	for p: Vector3 in _contacts:
+		_wheel_shapes.append(_box(p+Vector3.UP*center_y,size))
 
 func _build_hull() -> void:
 	_box(Vector3(0,.86,.15),Vector3(2.24,.95,4.66))
@@ -117,8 +126,7 @@ func _build_hull() -> void:
 	_box(Vector3(0,1.77,1.36),Vector3(1.96,.77,.75))
 	_box(Vector3(.27,1.31,2.55),Vector3(.87,.88,.30))
 	_box(Vector3(0,2.33,-.22),Vector3(.53,.59,.94))
-	for p: Vector3 in WHEELS:
-		_box(p+Vector3.UP*.48,Vector3(.40,.62,.78))
+	_build_wheels(.48,Vector3(.40,.62,.78))
 
 func _setup_model() -> void:
 	_engine.name = "Diesel"
@@ -145,7 +153,8 @@ func get_interaction_text(_actor = null) -> String:
 	if camo:
 		return _camo_hint(_actor)
 	if trunk_reaches(_actor):
-		return Lang.t("[K] Maletero  (%d huecos / %d kg)","[K] Trunk  (%d slots / %d kg)") % [trunk_limits.x,trunk_limits.y]+_camo_hint(_actor)
+		var cargo := "" if is_instance_valid(_actor.get("rowing_boat")) else Lang.t("  ·  [Q] Carga de obra","  ·  [Q] Building supplies")
+		return Lang.t("[K] Maletero  (%d huecos / %d kg)","[K] Trunk  (%d slots / %d kg)") % [trunk_limits.x,trunk_limits.y]+cargo+_camo_hint(_actor)
 	if occupant == 0:
 		var gun := Lang.t("  ·  [G] Torreta en parado","  ·  [G] Gun when stopped") if armed and not gunner_id() else ""
 		return Lang.t("[F] Conducir %s","[F] Drive %s") % title + gun + _service_hint()+_camo_hint(_actor)
@@ -544,8 +553,17 @@ func _set_articulation(travel: float) -> void:
 	if _articulation == travel:
 		return
 	_articulation = travel
-	for i in _wheels.size():
-		_wheels[i].position.y = _wheel_radius + travel*DIAGONAL[i]
+	# A rigid wheel box can dig into a rise even when all four tyre rays
+	# have support. Follow the same suspension on the host and observers.
+	for i in _wheel_shapes.size():
+		var lift := travel*DIAGONAL[i]
+		var y := _wheel_center_y + lift
+		_wheel_shapes[i].position.y = y
+		var panel := _pedestrians.panels[_wheel_panel+i]
+		panel.position.y = y - panel.size.y*.5
+		_pedestrians.panels[_wheel_panel+i] = panel
+		if i < _wheels.size():
+			_wheels[i].position.y = _wheel_radius + lift
 
 func _accept_support() -> void:
 	gearbox.wheel_grip = _next_grip
@@ -565,7 +583,7 @@ func _tyre_hit(space: PhysicsDirectSpaceState3D, at: Vector3) -> Dictionary:
 		hit = space.intersect_ray(_road)
 	return hit
 
-func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
+func _support(pose: Transform3D, dry_probe := false, restoring := false) -> Transform3D:
 	# Probe the footprints independently. Never follow a roof from a sky
 	# ray or average across a cliff, missing wheel or submerged riverbed.
 	var h := Vector4.ZERO
@@ -611,16 +629,18 @@ func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 	var travel := h.dot(DIAGONAL)*.25
 	if up*up+across*across > MAX_GRADE*MAX_GRADE or absf(travel) > MAX_TRAVEL:
 		return Transform3D()
+	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
+	pose.basis = Basis.from_euler(Vector3(atan(up),pose.basis.get_euler().y,atan(across)))
 	if absf(travel) > .13 and not wet and not world._is_near_river(pose.origin,BANK_REACH):
-		return Transform3D()
+		# Yaw-only saves shift the tyre footprints on a slope. Recheck once
+		# with pitch and roll restored, without relaxing the driving limit.
+		return _support(pose) if restoring else Transform3D()
 	if not dry_probe:
 		# As one diagonal compresses, its opposite loses load at full droop.
 		var load := (Vector4.ONE+DIAGONAL*(travel/MAX_TRAVEL)).min(Vector4.ONE)
 		_next_grip = grip*load
 		_next_travel = travel
 		_next_wet = wet
-	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
-	pose.basis = Basis.from_euler(Vector3(atan(up),pose.basis.get_euler().y,atan(across)))
 	return pose
 
 func _pedestrian_blocked(next: Transform3D) -> bool:
@@ -823,7 +843,7 @@ func _restore_payload(state: Dictionary) -> void:
 		hold_from_dict({"items":state.get("trunk",[])})
 	# A save stores yaw, not pitch or roll. Seat the wheels again on the
 	# survey on load, before any remote rider sees the parking snapshot.
-	var pose := _support(global_transform)
+	var pose := _support(global_transform,false,true)
 	if pose != Transform3D():
 		_accept_support()
 		global_transform = pose

@@ -23,10 +23,38 @@ func run() -> void:
 		await _aircraft(world,mgr)
 		await _ground_fleet(world,mgr)
 		await _civilians(world)
+		_vega_slope(world.ground_vehicles.vega_3)
 		_tree_recovery(world.ground_vehicles.jeep_1)
 		_city_jeep(world.ground_vehicles.jeep_2)
 	print("LINCE failures=",failures)
 	quit(int(failures>0))
+
+func _vega_slope(vega: Truck) -> void:
+	# The front left tyre dug into the western heightmap in both gears.
+	# The next rise is right at the dry suspension limit on a yaw-only load.
+	var parked := {"pos":[-3672.83203125,57.622837,-171.959365845],"yaw":-.121736921,
+		"health":457.0,"fuel":58.0,"reserve":12.0}
+	for direction in [-1,1]:
+		vega.restore_state(parked)
+		var start := vega.position
+		var heading := -vega.basis.z
+		check(absf(vega._articulation)>.1 and vega.health==457 and vega.fuel==58 and vega.reserve==12,
+			"Seat the saved Vega on the slope without repairs or refuelling")
+		vega.occupant = 1
+		vega.accept_input(1,Vector4(direction,0,0,0))
+		for tick in 240: vega.simulate(STEP)
+		check((vega.position-start).dot(heading)*direction>6 and vega.health==457,
+			"Drive the Vega clear of the uneven ground, direction "+str(direction))
+		vega.occupant = 0
+	var edge := vega.position
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(vega.save_state()))
+	vega.restore_state(saved)
+	check(vega.position.distance_to(edge)<.01 and vega.fuel==saved.fuel,"Reload at the next rise")
+	vega.occupant = 1
+	vega.accept_input(1,Vector4(-1,0,0,0))
+	for tick in 200: vega.simulate(STEP)
+	check((vega.position-edge).dot(vega.basis.z)>4 and vega.health==457,"Reverse off the rise after reloading")
+	vega.occupant = 0
 
 func _tree_recovery(jeep: Truck) -> void:
 	# Field reports on the western slope (front wing) and in Ciudad

@@ -153,6 +153,8 @@
     color: var(--accent2);
   }
   section.bloque { margin-bottom: 56px; }
+  .bloque a[href="#obra"] { color: var(--accent); text-underline-offset: .16em; }
+  #obra > p:first-of-type { margin-bottom: 18px; line-height: 1.65; }
   #lince { scroll-margin-top: 60px; }
   #lince > p { margin: 14px 0; line-height: 1.65; }
   section.bloque h3 {
@@ -516,7 +518,7 @@
       <div class="craft"><img src="iconos/fogata.png" alt=""><div class="cinfo"><b>Campfire</b><div class="ing"><span class="chip"><img src="iconos/tronco.png">2× Log</span><span class="chip"><img src="iconos/palo.png">Stick</span></div></div></div>
       <div class="craft"><img src="iconos/refugio.png" alt=""><div class="cinfo"><b>Shelter</b><div class="ing"><span class="chip"><img src="iconos/palo.png">11× Stick</span></div></div></div>
     </div>
-    <p>To build a house piece by piece instead of a stick shelter, press <kbd>K</kbd> and select Construction to open the <a href="#obra">field manual</a>.</p>
+    <p>To build a house piece by piece instead of a stick shelter, press <kbd>Q</kbd> on foot to open the <a href="#obra">field manual</a>.</p>
     <h4>Hide clothing</h4>
     <div class="craft-grid">
       <div class="craft"><img src="iconos/chaqueta_piel.png" alt=""><div class="cinfo"><b>Hide jacket</b><div class="ing"><span class="chip"><img src="iconos/piel.png">4× Hide</span><span class="chip tool"><img src="iconos/cuchillo.png">Knife*</span></div></div></div>
@@ -541,13 +543,13 @@
 
   <section class="bloque" id="obra">
     <h3>Houses, gates and watchtowers</h3>
-    <p>On foot, press <kbd>K</kbd> and select <b>Construction</b>. If a container opens, close it and step away. <kbd>F6</kbd> opens the field manual directly unless your browser intercepts the key.</p>
+    <p>On foot, press <kbd>Q</kbd> to open or close the <b>Construction</b> manual. On touch screens, select “On foot” and tap <b>Build [Q]</b> next to Inventory.</p>
     <ol class="pasos">
-      <li><b>Collect a toolbox.</b> Materials shows the direction and distance to the nearest supply point: Ciudad, La Veta, La Ferrera or Aserradero. Each box includes tools, nails, fittings and two locks.</li>
+      <li><b>Collect a toolbox.</b> Materials → Collect building supplies shows the nearest site with stock: Ciudad, La Veta, La Ferrera or Aserradero. Get within 8 m, press “Start work” and wait 4 s. A box containing tools, nails, fittings and two locks appears at your feet.</li>
       <li><b>Prepare supplies.</b> Use a pickaxe at the quarry faces in La Veta. With a steel axe, choose “Fell for timber” beside a mature tree. You get two long logs instead of firewood. Saw beams, planks or shingles on the spot.</li>
-      <li><b>Move the loads.</b> With empty hands, press <kbd>F</kbd> to take or release the skid. Stand behind a parked vehicle and press <kbd>K</kbd> → Building supplies. The Vega takes three long loads and the Senda two. Unload at the site.</li>
+      <li><b>Move the loads.</b> With empty hands, press <kbd>F</kbd> to take or release the skid. Stand behind a parked vehicle and press <kbd>Q</kbd> to load or unload. The Vega takes three long loads and the Senda two. Unload at the site.</li>
       <li><b>Build the house.</b> Fit footings, floor, posts, walls, doorway, door and roof. <kbd>R</kbd> rotates or changes edges, <kbd>Q</kbd>/<kbd>E</kbd> select a bay and the wheel sets distance or floor level. Stand still and press <kbd>Enter</kbd> to start work. <kbd>K</kbd> closes the manual or cancels a preview or unfinished job without spending supplies.</li>
-      <li><b>Aurora bed and galley.</b> Both come with the finished house at no extra material cost. Keep the back wall clear for the bed and the hinge side for the galley. Fit the chest on the opposite side. Already have a house? Press <kbd>K</kbd> → Construction → House, select each fitting and choose “Preview part”.</li>
+      <li><b>Aurora bed and galley.</b> Both come with the finished house at no extra material cost. Keep the back wall clear for the bed and the hinge side for the galley. Fit the chest on the opposite side. Already have a house? Press <kbd>Q</kbd> → House, select each fitting and choose “Preview part”.</li>
       <li><b>Sleep and cook.</b> Aim at the mattress and press <kbd>F</kbd> to sleep, then <kbd>D</kbd> to get up. Hold raw meat or fish, aim at the pan and press <kbd>C</kbd> or <kbd>F</kbd>. One portion takes 10 seconds. Press <kbd>K</kbd> to cancel and keep the food.</li>
       <li><b>Secure the entrance.</b> Close it with <kbd>F</kbd>. In “Locks &amp; repairs”, fit a lock with two physical keys or a four-digit code. Closing locks it again. Even the owner needs the key or code. The 24-slot chest has no lock of its own. Keep it away from open windows.</li>
       <li><b>Share a key.</b> In “Cargo &amp; keys”, choose “Drop one”. Your teammate can pick it up with <kbd>F</kbd>. Keys drop when you die. Granting building rights never gives anyone a key.</li>
@@ -608,6 +610,7 @@
       <li><b>Stove and bed</b> With the Senda parked, press <kbd>C</kbd> in the back to cook one portion of fish or meat in 10 seconds. <kbd>B</kbd> lets you sleep or wake up. From the driver’s seat, <kbd>C</kbd> folds or unfolds the furniture. On touch screens choose <b>More → Car / camper</b>.</li>
       <li><b>Cover</b> Bots and other players can shoot individual riders through windows and openings. Metal panels and armour still protect you.</li>
       <li><b>Refuelling</b> Stop by one of the nine FUEL pumps and press <kbd>R</kbd>. Helipads and the AVGAS pump are for aircraft only.</li>
+      <li><b>Building supplies</b> The yellow arrow points to FUEL. The blue TOOLS arrow points to the nearest available toolbox. If someone takes it, the arrow points to another site. Each site restocks in 30 min. If all are empty, the display shows the wait. Stop, get out with <kbd>F</kbd> and press <kbd>Q</kbd> → <a href="#obra">Start work</a>.</li>
       <li><b>4x4 and rivers</b> The Jeep, Humvee, Senda and Vega all have permanent four-wheel drive. Enter fords slowly, including the one at the village bend. If the water under any wheel gets deeper than 50 cm, the vehicle stops. Back out the way you came.</li>
     </ul>
   </section>

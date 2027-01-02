@@ -78,7 +78,7 @@ function installTabletControls(frame, toggleFullscreen) {
   const holdKeys = { interact: 102, drop: 103, gauges: 122, rise: 32, descend: 65507,
     strafeLeft: 113, strafeRight: 101, brake: 32, handbrake: SHIFT };
   const tapKeys = { inventory: 65289, confirm: 65293, cancel: 65307, jump: 32, take: 'c', crouch: 'a',
-    reload: 'r', craft: 'k', eat: 'm', flashlight: 'l', camouflage: 'e', shoulder: 'j', stow: 'h', sit: 's', sleep: 'd',
+    reload: 'r', craft: 'k', build: 'q', eat: 'm', flashlight: 'l', camouflage: 'e', shoulder: 'j', stow: 'h', sit: 's', sleep: 'd',
     camp: 'b', ignite: 'n', status: 'u', players: 'p', wolf: 'o', whistle: 'x', rotate: 'r',
     helm: 'e', anchor: 'g', trim: 'r', tow: 'y', galley: 'c', bridgeLight: 'l', searchlight: 'l',
     seats: 'g', camper: 'c', bed: 'b', trunk: 'k', fuel: 'r', headlights: 'l',
@@ -172,6 +172,8 @@ function installTabletControls(frame, toggleFullscreen) {
   }
   function renderLayout() {
     reset();
+    const build = tools.querySelector('[data-action=build]');
+    if (build) build.hidden = layout.value !== 'walk';
     deck.querySelectorAll('button').forEach(b => b.remove());
     banks[layout.value].forEach((action, i) => (i < 4 ? movePad : lookPad).parentNode.append(makeButton(action, true)));
     $('extra-actions').replaceChildren(...['cancel','confirm','chat',...extras[layout.value],'status','players'].map(action => makeButton(action)));

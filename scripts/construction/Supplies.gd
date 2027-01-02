@@ -16,6 +16,7 @@ const YARDS := {
 	"La Veta": Pass.MOUTH + Vector3(0,0,7),
 }
 const PERIOD := 1800
+const YARD_REACH := 8.0
 const RANGE := 4.5
 var site
 var world
@@ -27,8 +28,11 @@ func _init(parent) -> void:
 	site = parent
 	world = site.world
 
+func _mill_open() -> bool:
+	return not (is_instance_valid(world.war_damage) and world.war_damage.is_ruined("west_Mill"))
+
 func mill_working(p: Vector3) -> bool:
-	return p.distance_to(MILL) <= 18.0 and not (is_instance_valid(world.war_damage) and world.war_damage.is_ruined("west_Mill"))
+	return p.distance_to(MILL) <= 18.0 and _mill_open()
 
 func tree_near(actor: Node3D) -> String:
 	var here := actor.global_position
@@ -62,15 +66,42 @@ static func bank(i: int) -> Vector3:
 	return Pass.MINE + Pass.vein_frame(i) * Vector3(0,.12,1.48)
 
 func closest(p: Vector3, quarry: bool) -> Dictionary:
-	var found := {"distance":INF}
-	var nodes := YARDS.duplicate()
-	if quarry:
-		nodes.clear()
-		for i in Pass.FACES.size():
-			nodes["La Veta %d" % (i+1)] = bank(i)
+	if not quarry:
+		return _nearest(p,YARDS)
+	var nodes := {}
+	for i in Pass.FACES.size():
+		nodes["La Veta %d" % (i+1)] = bank(i)
+	return _nearest(p,nodes)
+
+func _box_ready_at(id: String) -> float:
+	if YARDS[id]==MILL and not _mill_open():
+		return INF
+	return float(banks.get(id,0))
+
+func next_box(p: Vector3) -> Dictionary:
+	if not site._preserved.is_empty() or (not site.authority and not site.synced):
+		return {}
+	var now: float = world._regrowth_now()
+	var stocked := {}
+	for id in YARDS:
+		if _box_ready_at(id) <= now:
+			stocked[id] = YARDS[id]
+	return _nearest(p,stocked)
+
+func box_wait() -> String:
+	var earliest := INF
+	for id in YARDS:
+		earliest = minf(earliest,_box_ready_at(id))
+	var left: float = earliest-world._regrowth_now()
+	if not is_finite(left) or left<=0:
+		return Lang.t("Sin cajas disponibles","No toolboxes available")
+	return Lang.t("Próxima caja en %d min","Next toolbox in %d min") % ceili(left/60.)
+
+static func _nearest(p: Vector3, nodes: Dictionary) -> Dictionary:
+	var found := {}
 	for id in nodes:
 		var d := p.distance_to(nodes[id])
-		if d < found.distance:
+		if found.is_empty() or d < found.distance:
 			found = {"id":id,"distance":d,"pos":nodes[id]}
 	return found
 
@@ -134,7 +165,13 @@ func prepare(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 	elif op in ["Tools","Quarry"]:
 		var quarry := op == "Quarry"
 		var nearest := closest(p,quarry)
-		if nearest.distance > (3.2 if quarry else 8.0) or (quarry and not _source_clear(actor,nearest.pos)):
+		# Give directions to available stock, but validate collection and
+		# explain a local cooldown at the actual site under the player's feet.
+		if not quarry and nearest.distance > YARD_REACH:
+			nearest = next_box(p)
+			if nearest.is_empty():
+				return box_wait()
+		if nearest.distance > (3.2 if quarry else YARD_REACH) or (quarry and not _source_clear(actor,nearest.pos)):
 			return Lang.t("Punto de trabajo: %s · %d m", "Work site: %s · %d m") % [nearest.id,ceili(nearest.distance)]
 		if quarry and not has_tool(actor,op):
 			return Lang.t("Equipa un pico en buen estado.", "Equip a working pickaxe.")
@@ -144,7 +181,7 @@ func prepare(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 		# refill the face and a long absence never banks more than three cuts.
 		var left: float = float(banks.get(nearest.id,0)) - world._regrowth_now()
 		if left > PERIOD * (2 if quarry else 0):
-			return Lang.t("Se repone en %d min.", "Restocks in %d min.") % ceili((left - (PERIOD*2 if quarry else 0))/60.)
+			return Lang.t("%s se repone en %d min.", "%s restocks in %d min.") % [nearest.id,ceili((left - (PERIOD*2 if quarry else 0))/60.)]
 		plan.source = nearest.id
 		plan.wear = quarry
 		if quarry:

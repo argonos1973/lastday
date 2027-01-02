@@ -2639,6 +2639,10 @@ func _input(event: InputEvent) -> void:
 		rowing_boat.request_exit()
 		get_viewport().set_input_as_handled()
 		return
+	# Let the manual check the current action before any-key cancellation
+	# wakes a sleeper or interrupts a meal. Aboard, Q belongs to the vehicle.
+	if event is InputEventKey and not is_instance_valid(rowing_boat) and event.is_action_pressed("toggle_construction",false,true):
+		return
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
 		or (event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	if _pressed_key_or_button and not _is_chat_open() and is_performing_interruptible_action() and Engine.get_process_frames() != _action_started_frame:

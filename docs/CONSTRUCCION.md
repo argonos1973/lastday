@@ -4,7 +4,9 @@
 
 ![Casa de dos vanos y atalaya de dos niveles en el juego](CONSTRUCCION.jpg)
 
-**Para empezar:** ponte de pie, pulsa `K` y elige **Construcción**. En **Materiales** selecciona **Recoger caja de obra**. El cuaderno indica el punto de suministro más cercano, su distancia y hacia dónde girar. Ve allí, detente y pulsa **Trabajar**. La caja queda en el suelo: con las manos libres, apunta al bulto y pulsa `F`.
+**Para empezar:** ponte de pie y pulsa `Q` o toca **Obra [Q]**. En **Materiales** elige **Recoger caja de obra**. El cuaderno indica la dirección y la distancia al punto más cercano que aún tiene caja. A menos de 8 m, pulsa **Trabajar** y espera 4 s. La caja queda en el suelo: con las manos libres, apunta al bulto y pulsa `F`.
+
+**Si vas en coche:** la flecha amarilla **FUEL** indica dónde repostar y la azul **CAJA** (en inglés, **TOOLS**) te lleva al suministro. Si alguien recoge esa caja, la guía señala otra. Si no queda ninguna, muestra los minutos hasta la próxima reposición. Frena, baja con `F` y pulsa `Q` junto al suministro: la opción de recoger ya estará seleccionada.
 
 La casa incluye **cama y cocina del Aurora**. Para la cabaña de 3 × 3 m con arcón, postigo, llave, chapa y red hacen falta **cuatro extracciones de La Veta, 19 árboles adultos, una caja de obra, un tronco corto y una tela de camuflaje**. El refugio de palos sigue en Fabricación y no incluye muebles.
 
@@ -12,10 +14,10 @@ La casa incluye **cama y cocina del Aurora**. Para la cabaña de 3 × 3 m con ar
 
 | Situación | Acción |
 | --- | --- |
-| A pie | `K` → **Construcción** o `F6`. Si `K` abre un contenedor, ciérralo y apártate. |
-| Cuaderno, carga o código | `K` cierra el panel sin enviar el código. |
+| A pie | `Q` abre directamente el cuaderno, incluso al lado de un arcón. También puedes usar `F6` o el botón de Construcción en Fabricación. |
+| Cuaderno, carga o código | `Q` o `K` cierran el panel sin enviar el código. |
 | Con un acopio delante | `H` deja las manos libres. Pulsa `F` para enganchar el trineo y otra vez `F` para soltarlo. |
-| Tras un vehículo detenido | `K` → **Carga de obra** → **Cargar** o **Descargar**. Sirve también si el navegador intercepta `F6`. |
+| Tras un vehículo detenido | `Q` abre la carga de obra. Elige **Cargar** o **Descargar**. `K` abre el maletero normal. |
 | Cimiento o postes nuevos | **Presentar pieza**. `R` gira 15°; la rueda cambia la distancia entre 1,75 y 3,50 m. |
 | Sobre una base existente | `Q/E` cambian de vano, `R` cambia de lado y la rueda selecciona la planta: 0 / 2,70 / 5,40 m. |
 | Vista previa | Verde: encaja. Ámbar: faltan suministros. Rojo: lee el impedimento. `Intro` inicia el trabajo; `K` cancela la colocación. |
@@ -89,7 +91,7 @@ Quedan dos tablas, ocho piedras, 678 clavos, siete herrajes, una cerradura y la 
 - **Cocinar.** Para elegir qué se cocina, lleva en la mano la carne o el pescado crudo. Si no llevas una ración válida en la mano, se busca en tu inventario. De pie y quieto, mira la sartén y pulsa `C` o `F`. Necesitas sitio para guardar el resultado. Mientras dura la cocción, la cocina calienta el interior y los demás ven cuánto falta.
 - **Interrumpir.** Antes de los 10 segundos puedes cancelar con `K`. Si sufres daño, te desconectas o el servidor se reinicia, la sartén se apaga y conservas la ración cruda. Las raciones ya cocinadas siguen en el inventario.
 
-**Si la casa ya estaba construida**, cargar la partida no cambia su interior ni vacía el arcón. Acerca la caja de herramientas o equipa un martillo. Entra, mira una pared libre y pulsa `K` → **Construcción → Casa**. Baja por la lista hasta **Cama del Aurora** (*Aurora bed*, 10 s) o **Cocina del Aurora** (*Aurora galley*, 12 s). Elige **Presentar pieza**, cambia de pared con `R` y pulsa `Intro` cuando la veas verde. Repite para el otro mueble. Estos tiempos son solo de montaje manual: se usa la herramienta, pero no se cobran materiales.
+**Si la casa ya estaba construida**, cargar la partida no cambia su interior ni vacía el arcón. Acerca la caja de herramientas o equipa un martillo. Entra, mira una pared libre y pulsa `Q` → **Casa**. Baja por la lista hasta **Cama del Aurora** (*Aurora bed*, 10 s) o **Cocina del Aurora** (*Aurora galley*, 12 s). Elige **Presentar pieza**, cambia de pared con `R` y pulsa `Intro` cuando la veas verde. Repite para el otro mueble. Estos tiempos son solo de montaje manual: se usa la herramienta, pero no se cobran materiales.
 
 ### Casa de 6 × 3 m
 

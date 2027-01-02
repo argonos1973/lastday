@@ -66,7 +66,7 @@ async function touchLayout(page) {
     await page.setViewportSize({width,height});
     const bounds = await page.evaluate(() => {
       const video = document.querySelector('#stream').getBoundingClientRect();
-      const bad = [...document.querySelectorAll('#touch-deck button,.touch-pad,#touch-tools button')].filter(el => {
+      const bad = [...document.querySelectorAll('#touch-deck button,.touch-pad,#touch-tools button:not([hidden])')].filter(el => {
         const r = el.getBoundingClientRect();
         return r.width < 40 || r.height < 40 || r.left < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
           (r.right > video.left + 1 && r.left < video.right - 1 && r.top < video.bottom - 1 && r.bottom > video.top + 1) ||
@@ -168,6 +168,7 @@ async function touchGestures(page, remote, send, events) {
   assert(sweep.some(e=>e[0]==='m2' && e[1]<0 && e[2]>0 && e[3]===4), 'aim the light without firing');
   assert.deepEqual(sweep.at(-1),['m2',0,0,0,0]);
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','road');
+  assert(!await page.locator('[data-action=build]').isVisible(), 'Q is a gear control on the road');
   await clear();
   for (const action of ['brake','handbrake','headlights','trunk','seats','camper','bed','interact']) await tap(action);
   assert.deepEqual(await events(),[
@@ -180,6 +181,8 @@ async function touchGestures(page, remote, send, events) {
   }
   assert.deepEqual(await events(),[['tap',114],['tap',51],['tap',52]]);
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','walk');
+  await clear(); await tap('build');
+  assert.deepEqual(await events(), [['tap',113]], 'one toolbar tap opens construction without K or Escape');
   await clear();
   for (const action of ['take','crouch','reload']) await tap(action);
   for (const action of ['craft','stow','shoulder','eat','sleep','flashlight','camouflage','confirm','cancel']) {

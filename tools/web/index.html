@@ -153,6 +153,8 @@
     color: var(--accent2);
   }
   section.bloque { margin-bottom: 56px; }
+  .bloque a[href="#obra"] { color: var(--accent); text-underline-offset: .16em; }
+  #obra > p:first-of-type { margin-bottom: 18px; line-height: 1.65; }
   #lince { scroll-margin-top: 60px; }
   #lince > p { margin: 14px 0; line-height: 1.65; }
   section.bloque h3 {
@@ -516,7 +518,7 @@
       <div class="craft"><img src="iconos/fogata.png" alt=""><div class="cinfo"><b>Fogata</b><div class="ing"><span class="chip"><img src="iconos/tronco.png">2× Tronco</span><span class="chip"><img src="iconos/palo.png">Palo</span></div></div></div>
       <div class="craft"><img src="iconos/refugio.png" alt=""><div class="cinfo"><b>Refugio</b><div class="ing"><span class="chip"><img src="iconos/palo.png">11× Palo</span></div></div></div>
     </div>
-    <p>Para levantar una casa por piezas en lugar de un refugio de palos, abre <a href="#obra">el cuaderno de obra</a> desde <kbd>K</kbd> → Construcción.</p>
+    <p>Para levantar una casa por piezas en lugar de un refugio de palos, pulsa <kbd>Q</kbd> a pie para abrir <a href="#obra">el cuaderno de obra</a>.</p>
     <h4>Ropa de piel</h4>
     <div class="craft-grid">
       <div class="craft"><img src="iconos/chaqueta_piel.png" alt=""><div class="cinfo"><b>Chaqueta de piel</b><div class="ing"><span class="chip"><img src="iconos/piel.png">4× Piel</span><span class="chip tool"><img src="iconos/cuchillo.png">Cuchillo*</span></div></div></div>
@@ -541,13 +543,13 @@
 
   <section class="bloque" id="obra">
     <h3>Casas, portones y atalayas</h3>
-    <p>A pie, pulsa <kbd>K</kbd> y elige <b>Construcción</b>. Si se abre un contenedor, ciérralo y apártate. <kbd>F6</kbd> abre el cuaderno directamente si el navegador no se queda con la tecla.</p>
+    <p>A pie, pulsa <kbd>Q</kbd> para abrir o cerrar el cuaderno de <b>Construcción</b>. En pantalla táctil, elige «A pie» y toca <b>Obra [Q]</b> junto a Inventario.</p>
     <ol class="pasos">
-      <li><b>Consigue la caja de obra.</b> En Materiales verás la dirección y la distancia al punto más cercano: Ciudad, La Veta, La Ferrera o el Aserradero. La caja incluye herramientas, clavos, herrajes y dos cerraduras.</li>
+      <li><b>Consigue la caja de obra.</b> En Materiales → Recoger caja de obra verás el punto más cercano con existencias: Ciudad, La Veta, La Ferrera o el Aserradero. A menos de 8 m, pulsa «Trabajar» y espera 4 s. La caja queda en el suelo con herramientas, clavos, herrajes y dos cerraduras.</li>
       <li><b>Prepara los acopios.</b> Usa el pico en los frentes de La Veta. Con el hacha de acero elige «Talar para obra» ante un árbol adulto. Salen dos trozas largas en vez de leña. Saca vigas, tablas o tejuelas donde tales.</li>
-      <li><b>Lleva el material.</b> Con las manos libres, <kbd>F</kbd> engancha o suelta el trineo. A pie, detrás del coche parado, pulsa <kbd>K</kbd> → Carga de obra. La Vega lleva tres bultos largos y la Senda dos. Descárgalos junto a la obra.</li>
+      <li><b>Lleva el material.</b> Con las manos libres, <kbd>F</kbd> engancha o suelta el trineo. Detrás del coche parado, pulsa <kbd>Q</kbd> para cargar o descargar. La Vega lleva tres bultos largos y la Senda dos. Descárgalos junto a la obra.</li>
       <li><b>Levanta la casa.</b> Cimiento, suelo, pilares, paredes, marco, puerta y tejado. <kbd>R</kbd> gira o cambia de lado, <kbd>Q</kbd>/<kbd>E</kbd> eligen el vano y la rueda ajusta distancia o planta. De pie y quieto, pulsa <kbd>Intro</kbd> para trabajar. <kbd>K</kbd> cierra el cuaderno o cancela la vista previa y el trabajo en curso sin gastar material.</li>
-      <li><b>Cama y cocina del Aurora.</b> Al terminar la casa se instalan sin gastar más materiales. Deja libre el fondo para la cama y el lado de las bisagras para la cocina. Pon el arcón en el otro lateral. Si ya tenías casa, usa <kbd>K</kbd> → Construcción → Casa, elige cada mueble y pulsa «Presentar pieza».</li>
+      <li><b>Cama y cocina del Aurora.</b> Al terminar la casa se instalan sin gastar más materiales. Deja libre el fondo para la cama y el lado de las bisagras para la cocina. Pon el arcón en el otro lateral. Si ya tenías casa, usa <kbd>Q</kbd> → Casa, elige cada mueble y pulsa «Presentar pieza».</li>
       <li><b>Duerme y cocina.</b> Apunta al colchón y pulsa <kbd>F</kbd> para dormir y <kbd>D</kbd> para levantarte. Lleva carne o pescado crudo en la mano, mira la sartén y pulsa <kbd>C</kbd> o <kbd>F</kbd>. Una ración tarda 10 segundos. <kbd>K</kbd> cancela sin perder la comida.</li>
       <li><b>Protege la entrada.</b> Cierra con <kbd>F</kbd>. En «Cierres y obra» elige una cerradura con dos llaves físicas o un candado de cuatro cifras. Al cerrar se bloquea otra vez. Ni el dueño puede abrir sin llave o código. El arcón de 24 huecos no tiene cerradura propia: aléjalo de ventanas abiertas.</li>
       <li><b>Comparte una copia.</b> En «Carga y llaves» elige «Soltar una». El compañero la recoge con <kbd>F</kbd>. Las llaves caen al morir. Dar permiso de obra no entrega ninguna llave.</li>
@@ -608,6 +610,7 @@
       <li><b>Cocina y cama</b> Con la Senda parada, pulsa <kbd>C</kbd> desde atrás para cocinar una ración de pescado o carne en 10 segundos. <kbd>B</kbd> sirve para dormir o despertar. Al volante, <kbd>C</kbd> pliega o despliega el mobiliario. En pantalla táctil elige <b>Más → Coche / camper</b>.</li>
       <li><b>Cobertura</b> Los bots y otros jugadores pueden disparar a cada ocupante por los cristales y los huecos. La chapa y el blindaje sí protegen.</li>
       <li><b>Repostaje</b> Frena junto a uno de los nueve surtidores FUEL y pulsa <kbd>R</kbd>. Los helipuertos y el surtidor AVGAS son para aeronaves.</li>
+      <li><b>Caja de obra</b> Sigue la flecha amarilla para repostar (FUEL) o la azul para llegar a la CAJA disponible más cercana. Si alguien la recoge, la flecha cambia de destino. Cada punto repone una caja en 30 min. Si se agotan todas, verás cuánto falta. Frena, baja con <kbd>F</kbd> y pulsa <kbd>Q</kbd> → <a href="#obra">Trabajar</a>.</li>
       <li><b>4x4 y ríos</b> El Jeep, el Humvee, la Senda y la Vega llevan tracción integral permanente. Entra despacio por los vados, como el de la curva del pueblo. Si el agua supera los 50 cm bajo una rueda, el coche se detiene. Retrocede por donde entraste.</li>
     </ul>
   </section>

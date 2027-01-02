@@ -99,8 +99,7 @@ func _build_hull() -> void:
 		_box(Vector3(0,1.46,-1.324),Vector3(2.03,.478,.534))
 	else:
 		_box(Vector3(0,1.589,.035),Vector3(2.06,.874,2.17))
-	for p: Vector3 in WHEELS:
-		_box(p+Vector3.UP*.41,Vector3(.31,.52,.703))
+	_build_wheels(.41,Vector3(.31,.52,.703))
 
 func _setup_model() -> void:
 	super()

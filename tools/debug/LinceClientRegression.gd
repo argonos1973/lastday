@@ -253,6 +253,7 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	for i in 145:
 		heli.simulate(STEP)
 	await _frame("flight")
+	check(panel._box.is_empty(),"No road supply guide on an aircraft")
 	check(panel.visible and panel._kind=="apache" and panel._aim.is_finite() and panel._ammo.count("120")==2,
 		"Pilot sees both the cannon and the Lince reserve")
 	heli.ammo = 117
@@ -362,6 +363,8 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	truck.fuel = 8
 	actor._boat_prompt_timer = 0
 	await _frame("refuel_humvee")
+	check("La Veta" in panel._box and not panel._box_distance.is_empty(),
+		"Nearest building supplies remain visible while the pump offers R")
 	check(panel.visible and panel._low and "[R]" in panel._service and "95" in panel._fuel,
 		"The driver sees a persistent refuel key and low tank after the help card closes")
 	_key(actor,KEY_R)
@@ -407,6 +410,7 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_key(actor,KEY_G)
 	_key(actor,KEY_6)
 	await _frame("gunner")
+	check(panel._box.is_empty(),"Moving to the gun clears the driver's guide")
 	check(truck.gunner_actor()==actor and not truck.occupant and "120" in panel._ammo and panel._aim.is_finite(),
 		"G from the wheel to the turret keeps the rider and opens the exterior sight")
 	if truck.gunner_actor()==actor:
@@ -637,6 +641,8 @@ func _ford(world: World, actor: Pilot, camera: Camera3D, panel: Instruments) -> 
 	camera.position = car.position+Vector3(9,3.1,-9)
 	camera.look_at(car.hull_center())
 	await _frame("vega_ford")
+	check("Ciudad" in panel._box and panel._box_distance.ends_with(" m") and panel._box_bearing.x>0 and panel._box_bearing.y>.9
+		and not panel._distance.is_empty(),"Vega: the city toolbox is behind and right alongside the fuel guide")
 	check(car._wading and "km/h" in panel._status and panel._status==car.passenger_prompt(),
 		"The driver sees the current ford speed")
 	# Only the first burst keeps the name WaterSplash. It can expire while
@@ -647,6 +653,20 @@ func _ford(world: World, actor: Pilot, camera: Camera3D, panel: Instruments) -> 
 		contact.y = car._water_level(contact)
 		check(sprays.any(func(s): return s.emitting and s.global_position.distance_to(contact)<.1),
 			"Water thrown at the submerged tyre "+str(contact))
+	var supplies = world.construction.supplies
+	var saved: Dictionary = supplies.banks.duplicate()
+	var fuel := panel._distance
+	supplies.banks.Ciudad = world._regrowth_now()+1800
+	panel._process(.25)
+	check("Aserradero" in panel._box and panel._box_bearing.x<-.9 and panel._distance==fuel,
+		"The toolbox guide turns west without changing the fuel destination")
+	await _frame("vega_next_box")
+	for id in supplies.YARDS:
+		supplies.banks[id] = world._regrowth_now()+90
+	panel._process(.25)
+	check("2 min" in panel._box and panel._box_distance.is_empty() and panel._box_bearing==Vector2.ZERO,
+		"When all depots are empty, replace the arrow with the next restock time")
+	supplies.banks = saved
 	for i in 320:
 		car.simulate(STEP)
 	car.accept_input(1,Vector4(0,0,0,1))

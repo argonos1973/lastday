@@ -642,6 +642,15 @@ func _exercise() -> void:
 	if sound: check(_hears(a) and _hears(b),"Folding netting does not make hammer blows")
 	b.construction.cancel()
 	if not await until(func(): return replies.has(bid) and not replies[bid].is_empty(),"Keep the net in place"): return
+	var city: Vector3 = Site.Supplies.YARDS.Ciudad
+	var from: Vector3 = b.player.position
+	_place(b,city)
+	if not await _order(b,{"op":"Tools"},"Collect the city toolbox once"): return
+	if not check(b.construction.supplies.next_box(city).id=="Aserradero","The worker gets the next depot before the receipt"): return
+	if not await until(func(): return a.construction.supplies.next_box(city).id=="Aserradero",
+			"The other driver's guide skips the same depot"): return
+	if not await _order(b,{"op":"Tools"},"Directions to the next box do not allow remote collection",false): return
+	_place(b,from)
 	ledger.supplies.load_at(near,{"X":1},0.)
 	var spare: Dictionary = ledger.rows.values().back()
 	ledger.commit()
@@ -672,6 +681,8 @@ func _exercise() -> void:
 	gate = ledger.rules.find(base.id,"Gate")
 	var c = await _join("Returning","guest",near+Vector3.RIGHT*.42)
 	if not c: return
+	check(c.construction.supplies.next_box(city).id=="Aserradero" and c.construction.supplies.banks.Ciudad==ledger.supplies.banks.Ciudad,
+		"JSON reload and a fresh connection preserve the original toolbox deadline")
 	if not await _access_chest(a,c,chest): return
 	if not await _share_room(a,c,ledger.rows[chest].base): return
 	_place(a,near+Vector3.LEFT*.42)

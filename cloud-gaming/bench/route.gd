@@ -57,6 +57,9 @@ class Route extends "res://tools/debug/CombatProfileRunner.gd":
 		layer.add_child(marker)
 		if OS.get_cmdline_user_args().has("--check-hud"):
 			await _exercise_hud()
+		# Godot dispatches input in reverse tree order. Only the timed
+		# probe should receive its Q pulses, not the world's build menu.
+		get_parent().move_child(self, -1)
 		marker.color = Color.BLUE
 		print("BENCH_READY fps=", Engine.max_fps)
 		while not FileAccess.file_exists("/out/go"):

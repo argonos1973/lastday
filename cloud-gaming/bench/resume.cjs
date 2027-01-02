@@ -41,12 +41,17 @@ function nativeScreen(phase) {
       if (data[i] > 155 && data[i+1] > 155 && data[i+2] > 155) count++;
     return count;
   }
-  if (phase === "world" || phase === "inventory") {
+  if (phase === "world" || phase === "inventory" || phase === "construction") {
     // At night the inventory and the landscape are both dark. Look for the
     // three column headings and the blank strip below the equipment heading.
     const inventory = bright(30, 125, 250, 26) > 150 && bright(343, 125, 302, 26) > 400
       && bright(690, 125, 293, 26) > 300 && bright(343, 149, 301, 25) < 50;
-    if (inventory !== (phase === "inventory") || bright(22, 666, 693, 38) < 300) return false;
+    // Both the field manual and the world show the status strip. Look for
+    // the title, empty space to its right and row of six section tabs.
+    const manual = bright(185, 108, 235, 29) > 300 && bright(440, 102, 420, 30) < 60
+      && bright(187, 152, 902, 31) > 400;
+    if (inventory !== (phase === "inventory") || manual !== (phase === "construction")
+        || bright(22, 666, 693, 38) < 300) return false;
     return surface instanceof HTMLVideoElement ? "video" : surface.id;
   }
   // The focused text field has two long, light horizontal edges.
@@ -182,6 +187,11 @@ async function play(context, data) {
     touchPoints: [{x: move.x + move.width / 2, y: move.y + move.height * .12}]});
   await sleep(1500);
   await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+  await screen("world");
+  await page.tap("[data-action=build]");
+  await screen("construction");
+  await page.tap("[data-action=build]");
+  await screen("world");
   if (options.reconnect === "websockets") {
     const status = await page.textContent("#stream-status");
     assert(status.includes("WebSocket"));
@@ -278,6 +288,10 @@ async function open(context, survivor) {
     await waitPicture("inventory");
     videoMs = performance.now() - start;
     await page.keyboard.press("Tab", {delay: 50});
+    await waitPicture("world");
+    await page.keyboard.press("q", {delay: 50});
+    await waitPicture("construction");
+    await page.keyboard.press("k", {delay: 50});
     await waitPicture("world");
     assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element));
   }

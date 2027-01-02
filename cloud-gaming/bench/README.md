@@ -232,17 +232,18 @@ warm dual-native-repeat --height 720 --codec h264-first --session-vsync --sessio
 
 Sin `--world` se usa la cámara de prueba del cliente de lanzamiento. Con
 `--world` se espera al primer tick del dedicado, se pulsa Jugar en Godot,
-se confirma el nombre y se corre con el mando táctil. El primer contexto
-se cierra; el segundo inicia sesión y reclama la misma plaza. La prueba
-de controles comprueba también el canal por el que viaja el ratón.
+se confirma el nombre y se corre con el mando táctil. Se abre y cierra
+el cuaderno con **Obra [Q]** y se comprueba el resultado en el vídeo.
+El primer contexto se cierra; el segundo inicia sesión y reclama la misma
+plaza. La prueba de controles comprueba también el canal del ratón.
 
 En el segundo navegador `inputMs` marca la conexión del mando. Con
 `--world`, `firstFrameMs` identifica la barra de estado del jugador en la
 superficie visible, que aún puede mostrar el último cuadro antes del corte.
 Después de capturar el ratón (`lockMs`), se abre el inventario con Tab,
 se buscan los tres encabezados de columna en el vídeo (`videoMs`) y se
-comprueba que desaparecen al cerrar sin perder la captura. No se depende
-del movimiento ni de la luminosidad del paisaje nocturno. Los tiempos se
+comprueba que desaparecen al cerrar. Después se abre el cuaderno con `Q`,
+se cierra con `K` y se comprueba que el ratón sigue capturado. Los tiempos se
 miden desde que se reclama la plaza, **no** desde la pulsación de Tab.
 Sin `--world` se observa el giro automático. No comparar el tiempo del
 inventario con el del movimiento pasivo de las primeras series.

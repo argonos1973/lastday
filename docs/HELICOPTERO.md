@@ -348,9 +348,16 @@ hueco, pero cuenta el peso de todas las unidades.
 | Senda | 32 | 280 kg |
 | Vega | 40 | 400 kg |
 
-**Carga de obra.** Baja del coche, suelta el trineo con **F** y pulsa
-**K** junto al port&oacute;n trasero. Elige **Carga de obra** (o **F6** desde
-el maletero). Cada bulto ocupa un hueco y comparte el peso con el equipaje.
+**Caja de obra.** Junto a la flecha amarilla de **FUEL**, la flecha azul
+de **CAJA** (**TOOLS** en ingl&eacute;s) indica la distancia y el rumbo al
+suministro disponible m&aacute;s cercano. Omite los puntos agotados y el
+Aserradero en ruinas. Si no hay cajas, indica los minutos hasta la
+pr&oacute;xima. Frena y baja con **F**. A menos de 8 m del punto, pulsa
+**Q** y elige **Trabajar**. En 4 s tendr&aacute;s la caja a tus pies.
+
+**Carga de obra.** Suelta el trineo con **F** y pulsa **Q** a pie junto
+al port&oacute;n trasero. Desde el maletero normal (**K**) tambi&eacute;n
+puedes elegir **Carga de obra**. Cada bulto ocupa un hueco y comparte el peso con el equipaje.
 Las trozas, vigas y tablas necesitan un soporte libre: tres en la **Vega**
 y dos en la **Senda**. Tres trozas de 120 kg dejan 40 kg libres en la
 Vega, pero no queda espacio para otra viga en la baca.

@@ -28,13 +28,14 @@ Opcion desde Godot:
 - Ctrl: agacharse
 - F: interactuar. C: recoger. Mayús+C: coger en la mano sin comer, vestir ni abrir el objeto. También puedes elegir «Coger en la mano» con clic derecho en el inventario o arrastrar el objeto a las manos.
 - H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
-- K → Construcción o F6: abre el cuaderno. K cierra el panel o cancela el trabajo en curso. En el maletero, pulsa «Carga de obra». Si K abre otro contenedor, ciérralo y apártate.
+- A pie, Q abre y cierra el cuaderno de construcción. En pantalla táctil, toca «Obra [Q]». K sigue abriendo Fabricación o el contenedor cercano y cancela la vista previa o el trabajo en curso.
 - Casa de obra: F mirando la cama para dormir, D para levantarte. Frente a la sartén, C o F cocina una ración de carne o pescado en 10 s. K cancela sin gastar la comida.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
 - L: faros al volante, incluso en marcha. En el Humvee, Mayús+L controla el foco del techo por separado. En el ET-071, pulsa L para encender el foco y mantén el botón derecho mientras mueves el ratón para apuntar. Al soltarlo vuelves a tu vista y el foco conserva el ángulo.
 - A pie, L enciende o apaga la linterna, incluso junto a un vehículo. Con el motor parado y sin ocupantes, E coloca la tela de camuflaje y F la retira.
 - Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
+- Al volante, sigue la flecha amarilla de FUEL para repostar o la azul de CAJA para llegar al punto de obra más cercano con existencias. Si se agotan las cajas, verás los minutos hasta la próxima.
 - K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
 - Senda: en parado, F junto a la corredera permite entrar y salir sin ocupar el volante. G cambia entre la cabina y la camper; 3 y 4 son las vistas del interior y la cocina. Atrás, C cocina una ración de pescado o carne y B permite dormir o despertar. Al volante, C pliega o despliega el interior.
 - Disparos: los cristales y los huecos dejan expuestos al conductor y a los pasajeros. La chapa y el blindaje sirven de cobertura frente a otros jugadores y a los bots.
@@ -61,13 +62,13 @@ Opcion desde Godot:
 
 ### De la mina a la casa
 
-1. **Materiales.** Recoge una caja de obra en Ciudad, La Ferrera, el Aserradero o La Veta. Con el pico, elige «Extraer piedra de obra» en un frente de la mina. Con el hacha de acero, elige «Talar para obra» ante un árbol adulto. Cada troza se puede serrar para sacar una viga y dos tablas, ocho tablas o un fardo de tejuelas.
-2. **Transporte.** Con las manos libres, **F** engancha y suelta el trineo. A pie, detrás del vehículo parado, usa **K → Carga de obra**. La Vega admite tres bultos de madera larga y la Senda dos. Descarga junto a la obra: no se gasta material del maletero.
+1. **Materiales.** Pulsa **Q → Materiales → Recoger caja de obra**. A menos de 8 m del suministro, pulsa «Trabajar». Con el pico, elige «Extraer piedra de obra» en un frente de la mina. Con el hacha de acero, elige «Talar para obra» ante un árbol adulto. Cada troza se puede serrar para sacar una viga y dos tablas, ocho tablas o un fardo de tejuelas.
+2. **Transporte.** Con las manos libres, **F** engancha y suelta el trineo. A pie, detrás del vehículo parado, **Q** abre directamente la carga de obra. La Vega admite tres bultos de madera larga y la Senda dos. Descarga junto a la obra: no se gasta material del maletero.
 3. **Casa.** Monta cimiento, suelo, pilares, paredes, marco, hoja y tejado. En «Presentar pieza», **R** gira o cambia de lado, **Q/E** elige el vano y la **rueda** cambia la distancia o la planta. De pie y quieto, pulsa **Intro** para trabajar. **K** cancela la vista previa o el trabajo sin gastar material. El arcón se abre con **F** o **K** y no tiene cerradura propia.
 4. **Accesos.** Cierra la puerta o el portón con **F** y, en «Cierres y obra», instala una cerradura con dos llaves físicas o un candado de cuatro cifras. Al cerrar, vuelve a bloquearse incluso para el dueño. Entrega una copia desde «Carga y llaves → Soltar una»; el compañero la recoge con **F**. El permiso de obra no abre puertas. La chapa y el tipo de proyectil cambian la resistencia.
 5. **Altura y camuflaje.** Refuerza tres caras por nivel. Elige plataforma maciza con escalera exterior o plataforma con hueco, escala y trampilla. **F** abre la trampilla. A 2,70 o 5,40 m puedes izar por un lado libre. Usa la tela como pantalla, toldo de lluvia o red de tejado. Oculta, pero no detiene disparos.
 
-**[Cama y cocina del Aurora](docs/CONSTRUCCION.md#cama-y-cocina-del-aurora).** Al completar el módulo de entrada se instalan sin materiales adicionales. Deja libre el fondo y el lado de las bisagras; el arcón va en el otro lateral. Si ya tenías casa, monta los dos muebles desde **K → Construcción → Casa**.
+**[Cama y cocina del Aurora](docs/CONSTRUCCION.md#cama-y-cocina-del-aurora).** Al completar el módulo de entrada se instalan sin materiales adicionales. Deja libre el fondo y el lado de las bisagras; el arcón va en el otro lateral. Si ya tenías casa, monta los dos muebles desde **Q → Casa**.
 
 [Cuaderno ilustrado](docs/CONSTRUCCION.pdf) · [English field manual](docs/CONSTRUCCION.pdf#page=13) · [Recetas y seis ejemplos](docs/CONSTRUCCION.csv) · [Cierres, daños y reparaciones](docs/CONSTRUCCION.md#resistencia)
 
